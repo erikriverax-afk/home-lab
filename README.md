@@ -2,7 +2,17 @@
 
 I'm building a secure home network from scratch, with ad blocking, private DNS, a firewall and remote VPN access, so I can learn networking hands-on and protect every device in my home.
 
-This repo documents each phase: what I built, how it works, the problems I ran into, and how I fixed them.
+This repo documents each phase: what I built, how it works, the problems I ran into, and how I fixed them. Each phase starts with a plain-English explanation, then the technical details. New terms are explained in the [glossary](#glossary) at the bottom.
+
+## The big picture, in plain English
+
+My PC now does three jobs for my whole home, all running on hardware I already own:
+
+1. **It's a bouncer for the internet (Phase 1).** Every time a phone, tablet or computer wants to visit a website, it first asks "what's the address for this name?" My PC answers those questions. If the name belongs to an ad, a tracker, or a known scam or malware site, it refuses to answer, so that content never loads. The questions that do get answered are sent out encrypted, so my internet provider can't read them.
+2. **It's a secret tunnel back home (Phase 2).** When I'm away, on cellular or at a coffee shop, my phone connects back to my PC through an encrypted tunnel. That means I keep the ad blocking, I'm protected on public Wi-Fi, and I can reach things on my home network, from anywhere.
+3. **It's my own private AI (Phase 3).** I run a ChatGPT-style assistant on my own graphics card. My chats never leave my house, there's no subscription, and I can use it from my phone through the tunnel.
+
+Only **one** door is open to the internet: the tunnel. Everything else (the ad blocker's dashboard, the AI) can only be reached from inside my home or through the tunnel.
 
 | Phase | What | Status |
 |---|---|---|
@@ -50,6 +60,14 @@ This repo documents each phase: what I built, how it works, the problems I ran i
 
 **Goal:** block ads and trackers for every device on my network, and stop my ISP from seeing my DNS lookups.
 
+### In plain English
+
+Computers find websites by number (an IP address), not by name. Before loading `news-site.com`, a device asks a **DNS server**, "what's the number for this name?" It's like looking up a name in a phone book.
+
+**Pi-hole** is my own phone book. It has a list of about 683,000 names that belong to ads, trackers, malware and scams. When a device asks for one of those, Pi-hole pretends it doesn't exist, so the ad or the scam page never loads. This works for every device that uses it, including phones and smart TVs, with nothing to install on them.
+
+**Unbound** handles the lookups Pi-hole allows. It sends them out **encrypted**, so my internet provider can't see which websites I look up.
+
 ### How it works
 
 1. A device asks Pi-hole for a domain name.
@@ -74,6 +92,24 @@ docker compose up -d
 
 Admin page: `http://<pc-ip>:8080/admin`
 
+### Blocklists
+
+The default list blocked about 80,000 domains. I added two lists from HaGeZi, chosen because they're well maintained and rarely break websites:
+
+| List | What it blocks | Domains |
+|---|---|---|
+| StevenBlack (default) | Ads and trackers | ~82,000 |
+| [HaGeZi Pro](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt) | Ads, trackers, telemetry | ~239,000 |
+| [HaGeZi Threat Intelligence](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.medium.txt) | Malware, phishing, scam sites | ~428,000 |
+| **Total (duplicates removed)** | | **~683,000** |
+
+The threat-intelligence list turns Pi-hole from just an ad blocker into a security layer: if anything on my network tries to reach a known malware or phishing site, the lookup fails.
+
+**Managing lists in the dashboard:**
+- **Add a list:** Lists → paste the address → Add blocklist → Tools → Update Gravity
+- **Unblock a site that broke:** Query Log → find the red (blocked) domain → Domains → Add to allowed domains
+- **Pause a list:** Lists → Enabled toggle → Update Gravity
+
 ### Problems I hit and how I fixed them
 
 **Port 53 was already taken.** `systemd-resolved` already listens on port 53 (on `127.0.0.53` and Docker's bridge `172.17.0.1`), so Pi-hole couldn't bind to all addresses. **Fix:** bind Pi-hole's DNS only to the PC's LAN address (`192.168.1.174:53`).
@@ -88,11 +124,22 @@ docker compose up -d --force-recreate pihole
 
 **Safari couldn't open the dashboard.** On my iPad, Safari auto-upgraded the address to `https://`, but the dashboard on port 8080 only serves plain HTTP, so I got *"couldn't establish a secure connection."* **Fix:** type the full `http://` address and don't tap the autocomplete suggestion.
 
+**My iPhone stopped using Pi-hole at home.** Pi-hole's query log showed no lookups at all from my phone on home Wi-Fi, so ads weren't being blocked. The phone's manual DNS setting had been reset. **Fix:** Settings → Wi-Fi → (i) → Configure DNS → Manual, remove every other server, add the Pi-hole address. The router keeps handing out an IPv6 DNS server that iOS adds back, but the query log confirmed the phone was using Pi-hole again anyway.
+
 ---
 
 ## Phase 2: Remote access (WireGuard VPN)
 
 **Goal:** connect to my home network securely from anywhere, and get Pi-hole ad blocking on my phone even on cellular or public Wi-Fi.
+
+### In plain English
+
+A **VPN** is an encrypted tunnel. When my phone is away from home, it wraps everything it sends in encryption and sends it to my PC, which passes it on to the internet. Anyone watching the coffee-shop Wi-Fi only sees scrambled data going to my house.
+
+- **WireGuard** is the VPN software. My phone and my PC each have a pair of **keys**, like a lock and a key that only fit each other. My PC ignores anyone without the right key, so to strangers it looks like nothing is there.
+- **Port forwarding** tells my home router, "if a tunnel connection arrives, send it to my PC." That's the only door I opened.
+- **DuckDNS** gives my home a permanent name. My internet provider can change my home's address at any time, and DuckDNS keeps the name pointing at the current one, so my phone can always find home.
+- **On-Demand** in the phone app turns the tunnel on automatically when I leave home and off when I get back.
 
 ### How it works
 
@@ -149,6 +196,10 @@ With Wi-Fi off (cellular only), I turned on the VPN and opened the Pi-hole dashb
 
 **"Connected" doesn't mean connected.** The WireGuard app shows the tunnel as on even if it can't reach the server. **Fix:** verify with real traffic. Check `Latest handshake` in the app, or the byte counters on the server (`ip -s link show wg0`).
 
+**Nothing loaded on home Wi-Fi with the VPN on.** At home, the phone tried to reach my house through the internet, and the router wouldn't loop that traffic back inside. **Fix:** On-Demand rules in the WireGuard app: on for cellular and any Wi-Fi *except* my home network.
+
+**Couldn't connect at work.** My workplace Wi-Fi blocks VPNs, so with the tunnel on, nothing loaded. **Fix:** added the work network to the same "except" list. At work I use cellular when I want the tunnel.
+
 ### Security notes
 
 - Only **one** port is open to the internet (UDP 51820). The Pi-hole admin page is **not** exposed. I reach it through the VPN.
@@ -159,6 +210,14 @@ With Wi-Fi off (cellular only), I turned on the VPN and opened the Pi-hole dashb
 ## Phase 3: Self-hosted AI server (Ollama + Open WebUI)
 
 **Goal:** run my own private ChatGPT-style AI on my graphics card, with no subscription and no data leaving my house, and use it from my phone anywhere through the VPN.
+
+### In plain English
+
+An AI **model** is the AI's "brain": one big file with everything it learned. **Ollama** is like a game console for models: it downloads them and runs them on my graphics card, which is built for exactly the kind of math AI needs. **Open WebUI** is the chat website on top, which looks and works like ChatGPT.
+
+The model I use is **Qwen 2.5 14B**. The "14B" means 14 billion learned settings. Bigger models are smarter but need more graphics memory; my card has 16 GB, so about 14B is the sweet spot. On my iPhone I use the **Conduit** app, which connects to my Open WebUI like a native app.
+
+The AI engine itself only listens inside my PC. The chat website can be reached from my home network or through the VPN, and nowhere else.
 
 ### How it works
 
@@ -226,6 +285,8 @@ library=ROCm compute=gfx1201 description="AMD Radeon RX 9070 XT" total="15.9 GiB
 
 **Reaching Ollama from a container.** Ollama only listens on `127.0.0.1`, which inside a normal Docker container means the container itself, not the PC. Instead of exposing Ollama to the network, I gave Open WebUI host networking so `127.0.0.1` means the PC.
 
+**The iPhone app said "server not supported."** Conduit supported Open WebUI up to 0.13.4, and I was running 0.13.5. I pinned the image to `v0.13.4`, but the older version crashed with `Can't locate revision identified by '5e7a2c9d4b13'`: 0.13.5 had already upgraded the database format, and 0.13.4 couldn't read it. **Fix:** backed up the data folder, started 0.13.4 with a fresh database, and recreated my account. **Lesson:** downgrading software is often harder than upgrading, because data formats only move forward. Back up before changing versions, and pin versions on purpose.
+
 ---
 
 ## What I learned
@@ -245,3 +306,31 @@ library=ROCm compute=gfx1201 description="AMD Radeon RX 9070 XT" total="15.9 GiB
 - [ ] Point the router's DNS at Pi-hole so every device uses it automatically
 - [ ] Use the local AI to read Pi-hole and firewall logs and explain threats (ties into Phase 6)
 - [ ] Get dedicated always-on hardware for the router/firewall phases
+
+## Glossary
+
+| Term | What it means |
+|---|---|
+| **IP address** | A device's number on a network, like a street address. `192.168.1.x` addresses are private (inside my home); my router has one public address for the internet. |
+| **DNS** | The internet's phone book: turns names like `google.com` into IP addresses. |
+| **Pi-hole** | A DNS server that refuses to look up ads, trackers and malicious sites. |
+| **Unbound** | A DNS resolver; in my setup it encrypts the lookups Pi-hole allows. |
+| **DNS-over-TLS** | Sending DNS lookups encrypted, so the internet provider can't read them. |
+| **Blocklist** | A list of domain names Pi-hole should block. |
+| **Docker / container** | A way to run a program in its own sealed box with everything it needs, so it doesn't interfere with the rest of the computer. |
+| **Port** | A numbered door on a computer. Each service listens on its own port (DNS = 53, Pi-hole dashboard = 8080, AI chat = 3000, VPN = 51820). |
+| **Firewall (UFW)** | Decides which doors are open, and to whom. |
+| **Router / NAT** | The box that connects my home to the internet. NAT lets all my devices share one public address. |
+| **Port forwarding** | A router rule that sends incoming traffic on one port to a specific device inside. |
+| **CGNAT** | When an internet provider makes many customers share one public address; it breaks port forwarding. I checked: I don't have it. |
+| **VPN** | An encrypted tunnel between two devices over the internet. |
+| **WireGuard** | The VPN software I use: fast, simple, and built on modern encryption. |
+| **Public / private key** | A matched pair: the private key stays secret on the device, the public key is shared so others can recognize it. |
+| **Dynamic DNS (DuckDNS)** | A permanent name that follows my home's public address when it changes. |
+| **systemd service / timer** | Linux's way of running programs at boot or on a schedule. |
+| **AI model** | The file containing an AI's learned knowledge. |
+| **Parameters (e.g. 14B)** | The number of learned settings in a model. More = smarter but bigger. |
+| **VRAM** | Memory on the graphics card. The model has to fit in it to run fast. |
+| **ROCm** | AMD's software that lets programs use the graphics card for AI and math, not just games. |
+| **Ollama** | Downloads and runs AI models. |
+| **Open WebUI** | A ChatGPT-style website for the models Ollama runs. |

@@ -6,7 +6,7 @@
 # never has to listen on the network. The firewall decides who can reach :3000.
 services:
   open-webui:
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui:v0.13.4 # pinned to match the Conduit iOS app
     container_name: open-webui
     restart: unless-stopped
     network_mode: host

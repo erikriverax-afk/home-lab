@@ -1,0 +1,11 @@
+# Secrets and private data: never commit
+.env
+*.env
+!*.env.example
+*.key
+*.pub
+wg0.conf
+phone.conf
+*-qr.png
+# Pi-hole's runtime data (query logs, databases)
+pihole/etc-pihole/

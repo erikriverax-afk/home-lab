@@ -1,0 +1,50 @@
+# Pi-hole: network-wide ad blocking through DNS, with Unbound behind it
+# sending every lookup upstream encrypted (DNS-over-TLS).
+#
+#   phone / PC  →  Pi-hole (blocks ads)  →  Unbound (encrypts)  →  Quad9 / Cloudflare
+#
+# DNS is bound to this PC's LAN address only, because systemd-resolved already
+# owns port 53 on 127.0.0.53 and on Docker's bridge (172.17.0.1).
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    depends_on:
+      - unbound
+    ports:
+      - "192.168.1.174:53:53/tcp"
+      - "192.168.1.174:53:53/udp"
+      - "8080:80/tcp" # admin page: http://localhost:8080/admin
+    environment:
+      TZ: ${TZ:-Etc/UTC} # set TZ in .env, e.g. TZ=America/Chicago
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD}
+      # Answer queries coming through Docker's bridge, not only "local" ones.
+      FTLCONF_dns_listeningMode: all
+      # The only upstream is Unbound, on the private network below.
+      FTLCONF_dns_upstreams: 172.30.53.2#53
+      # Always use the dark theme, which ./theme-sync repaints in Omarchy colors.
+      FTLCONF_webserver_interface_theme: default-dark
+    volumes:
+      - ./etc-pihole:/etc/pihole
+      - ./theme/omarchy.css:/var/www/html/admin/style/themes/default-dark.css:ro
+    networks:
+      dns:
+        ipv4_address: 172.30.53.3
+
+  unbound:
+    image: mvance/unbound:latest
+    container_name: unbound
+    restart: unless-stopped
+    # No published ports: only Pi-hole can reach it, over the private network.
+    volumes:
+      - ./unbound/forward-records.conf:/opt/unbound/etc/unbound/forward-records.conf:ro
+    networks:
+      dns:
+        ipv4_address: 172.30.53.2
+
+networks:
+  dns:
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24

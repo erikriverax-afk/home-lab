@@ -1,0 +1,10 @@
+[Interface]
+PrivateKey = <PHONE_PRIVATE_KEY>
+Address = 10.8.0.2/32
+DNS = 192.168.1.174
+
+[Peer]
+PublicKey = <SERVER_PUBLIC_KEY>
+Endpoint = <your-subdomain>.duckdns.org:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25

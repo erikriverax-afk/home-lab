@@ -1,0 +1,14 @@
+# WireGuard VPN server - home lab Phase 2
+# PC = 10.8.0.1, phone = 10.8.0.2. All phone traffic goes through home.
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <SERVER_PRIVATE_KEY>
+# NAT: phone traffic leaves through the PC's network card as if it came from the PC
+PostUp   = iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o enp10s0 -j MASQUERADE
+PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 -o enp10s0 -j MASQUERADE
+
+[Peer]
+# Phone
+PublicKey = <PHONE_PUBLIC_KEY>
+AllowedIPs = 10.8.0.2/32

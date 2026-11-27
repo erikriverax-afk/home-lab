@@ -1,0 +1,9 @@
+[Unit]
+Description=Update DuckDNS with this home's current public IP
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/wireguard-keys/duckdns.env
+ExecStart=/bin/sh -c 'r=$(curl -fsS --max-time 15 "https://www.duckdns.org/update?domains=$DUCKDNS_DOMAIN&token=$DUCKDNS_TOKEN&ip="); echo "DuckDNS: $r"; [ "$r" = OK ]'

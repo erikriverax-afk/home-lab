@@ -1,0 +1,23 @@
+# Open WebUI: a ChatGPT-style website for the AI models that Ollama runs on the GPU.
+#
+#   browser (PC / phone over VPN)  →  Open WebUI :3000  →  Ollama 127.0.0.1:11434  →  RX 9070 XT
+#
+# Host networking lets the container reach Ollama on 127.0.0.1, so Ollama itself
+# never has to listen on the network. The firewall decides who can reach :3000.
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PORT: 3000
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      # Keeps logins valid across restarts; the real value lives in .env (not committed).
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
+      # Don't phone home with usage data.
+      SCARF_NO_ANALYTICS: "true"
+      DO_NOT_TRACK: "true"
+      ANONYMIZED_TELEMETRY: "false"
+    volumes:
+      - ./data:/app/backend/data

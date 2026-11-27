@@ -8,7 +8,7 @@ This repo documents each phase: what I built, how it works, the problems I ran i
 |---|---|---|
 | 1 | [Ad blocking + private DNS](#phase-1-ad-blocking--private-dns-pi-hole--unbound) (Pi-hole + Unbound) | ✅ Done |
 | 2 | [Remote access from anywhere](#phase-2-remote-access-wireguard-vpn) (WireGuard VPN + DuckDNS) | ✅ Done |
-| 3 | Self-hosted AI server (Ollama + Open WebUI on my GPU) | Planned |
+| 3 | [Self-hosted AI server](#phase-3-self-hosted-ai-server-ollama--open-webui) (Ollama + Open WebUI on my GPU) | ✅ Done |
 | 4 | Dedicated router + firewall (OPNsense) | Planned |
 | 5 | My own Wi-Fi access point + VLANs (main / guest / IoT) | Planned |
 | 6 | Intrusion detection + monitoring (CrowdSec / Suricata) | Planned |
@@ -39,6 +39,8 @@ This repo documents each phase: what I built, how it works, the problems I ran i
         │        │                               │
         │        ▼                               │
         │  Unbound ──── DNS-over-TLS ──► Quad9 / Cloudflare
+        │                                        │
+        │  Open WebUI :3000 ──► Ollama (localhost only) ──► RX 9070 XT
         └────────────────────────────────────────┘
 ```
 
@@ -154,6 +156,78 @@ With Wi-Fi off (cellular only), I turned on the VPN and opened the Pi-hole dashb
 
 ---
 
+## Phase 3: Self-hosted AI server (Ollama + Open WebUI)
+
+**Goal:** run my own private ChatGPT-style AI on my graphics card, with no subscription and no data leaving my house, and use it from my phone anywhere through the VPN.
+
+### How it works
+
+- **Ollama** downloads AI models and runs them on the GPU through **ROCm** (AMD's GPU compute platform, like NVIDIA's CUDA). It only listens on `127.0.0.1`, so nothing on the network can talk to it directly.
+- **Open WebUI** is a ChatGPT-style website in Docker. It uses host networking so it can reach Ollama on localhost, and serves on port **3000** (Pi-hole already has 8080).
+- The firewall only lets my **home network** and my **VPN** reach port 3000. It is **not** forwarded on the router, so from outside the only way in is the WireGuard tunnel.
+
+```
+phone (anywhere) ──WireGuard──► PC ──► Open WebUI :3000 ──► Ollama 127.0.0.1:11434 ──► RX 9070 XT
+```
+
+### Model choice
+
+My RX 9070 XT has 16 GB of VRAM, which decides what fits:
+
+| Size | Examples | On my card |
+|---|---|---|
+| 3–8B | Llama 3.1 8B, Qwen 2.5 7B | Very fast |
+| 12–14B | **Qwen 2.5 14B**, Phi-4 | Sweet spot (what I use) |
+| 20–32B | Qwen 2.5 32B | Only heavily compressed, slower |
+| 70B+ | Llama 3.3 70B | Doesn't fit |
+
+### Files
+
+- [`open-webui/compose.yaml`](open-webui/compose.yaml): the Open WebUI container
+- [`open-webui/.env.example`](open-webui/.env.example): secret key for login sessions (real `.env` not committed)
+
+### Setup
+
+```bash
+# 1. Ollama with AMD GPU support, started on boot
+sudo pacman -S ollama-rocm
+sudo systemctl enable --now ollama
+
+# 2. Download a model
+ollama pull qwen2.5:14b
+
+# 3. Open WebUI
+cd open-webui
+echo "WEBUI_SECRET_KEY=$(head -c 32 /dev/urandom | base64)" > .env
+docker compose up -d
+
+# 4. Firewall: home network + VPN only
+sudo ufw allow from 192.168.1.0/24 to any port 3000 proto tcp comment 'Open WebUI - home'
+sudo ufw allow from 10.8.0.0/24   to any port 3000 proto tcp comment 'Open WebUI - VPN'
+```
+
+Then open `http://<pc-ip>:3000` and create the admin account **right away** (the first account becomes admin). I did this before opening the firewall, so no other device could claim it first.
+
+### Testing
+
+Ollama's log confirmed it found the GPU:
+
+```
+library=ROCm compute=gfx1201 description="AMD Radeon RX 9070 XT" total="15.9 GiB"
+```
+
+`ollama ps` showed the model running **100% on GPU**, generating about **59 tokens per second** (roughly 8× faster than running on the CPU alone). Finally, with my phone on cellular and the VPN on, I opened Open WebUI at the PC's LAN address and chatted with the model.
+
+### Problems I hit and how I fixed them
+
+**Ollama installed but wasn't running.** I ran the install and the service start in one line (`pacman -S ... && systemctl enable --now ollama`), but only the install happened. `systemctl status ollama` showed `inactive (dead)` and `disabled`. **Fix:** ran `sudo systemctl enable --now ollama` on its own, then checked the log for the GPU line.
+
+**Port conflict.** Open WebUI defaults to port 8080, which Pi-hole's dashboard already uses. **Fix:** set `PORT: 3000`.
+
+**Reaching Ollama from a container.** Ollama only listens on `127.0.0.1`, which inside a normal Docker container means the container itself, not the PC. Instead of exposing Ollama to the network, I gave Open WebUI host networking so `127.0.0.1` means the PC.
+
+---
+
 ## What I learned
 
 - How DNS resolution works, and how DNS-level ad blocking works
@@ -162,10 +236,12 @@ With Wi-Fi off (cellular only), I turned on the VPN and opened the Pi-hole dashb
 - Public-key cryptography in practice (WireGuard key pairs)
 - Linux firewalling with UFW, including how it interacts with Docker
 - systemd services and timers
+- Running AI models locally: what model size means, VRAM limits, and GPU compute with ROCm
+- Docker host networking vs. bridge networking, and keeping a backend service on localhost only
 
 ## Next steps
 
 - [ ] Auto-recover Pi-hole at boot if its network fails to attach
 - [ ] Point the router's DNS at Pi-hole so every device uses it automatically
-- [ ] Phase 3: self-hosted AI server on my GPU, reachable through the VPN
+- [ ] Use the local AI to read Pi-hole and firewall logs and explain threats (ties into Phase 6)
 - [ ] Get dedicated always-on hardware for the router/firewall phases
